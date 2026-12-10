@@ -57,12 +57,22 @@ var area = shape switch
 ```
 
 Positional arguments, method groups (`rectangle: Area` becomes `Shape.Rectangle rectangle => Area(rectangle)`),
-delegates in locals and fields, unused lambda parameters (a type pattern), clashing names (renamed),
-`Flatten` (derived cases first), nested calls and explicit `Match<TResult>` (a cast keeps the type) are handled.
+delegates in locals, parameters and fields of `this`, unused lambda parameters (a type pattern), clashing names
+(renamed), `Flatten` (derived cases first), nested calls, discarded results (`_ = …`) and a result type that differs
+from the arms (each arm gets a cast to it, as `Match` converted each handler) are handled.
+
 Where the result would not be equivalent, FDU0002 is reported without a fix and you rewrite the call by hand:
-a `Match` lambda with more than a `return`, a `Switch` lambda that returns early, `async` lambdas, arguments
-with side effects (a property or method call that yields the delegate), calls on a case type instead of the
-union, and calls inside expression trees.
+
+* a `Match` lambda with more than a `return`, a `Switch` lambda that returns early, `async` lambdas,
+* handlers `Match` evaluated up front but a `switch` would not: a field of another object or a static field, a
+  method group on a receiver that may be `null` or is a struct, or one a direct call would resolve differently,
+  a user-defined conversion,
+* lambdas that declare names an enclosing scope already uses, or whose parameter would need a rename that changes
+  a `nameof` or an inferred tuple or anonymous type member name,
+* calls on a case type instead of the union, in a `?.` chain, with `#if` inside the arguments, inside expression trees
+  (also from query syntax), where `_` names a variable, or on a union with anonymous type arguments.
+
+A `Match` that does not take every case, and the `Match` of an empty union, are not reported at all.
 
 One behaviour changes on purpose: on a `null` receiver, `Match` and `Switch` threw a `NullReferenceException`.
 A `switch` expression throws a `SwitchExpressionException`, and a `switch` statement does nothing. With nullable

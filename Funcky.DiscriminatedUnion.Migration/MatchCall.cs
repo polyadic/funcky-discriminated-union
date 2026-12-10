@@ -42,7 +42,10 @@ internal sealed record MatchCall(MatchKind Kind, IInvocationOperation Invocation
             arms.Add(new MatchArm(caseType, parameter, argument.Value));
         }
 
-        return new MatchCall(kind, invocation, union, arms);
+        // An empty union has nothing to switch over; a Match for a subset of the cases is not the generated one.
+        return arms.Count > 0 && ClosedHierarchy.IsCoveredBy(union, arms.Select(a => a.CaseType).ToList())
+            ? new MatchCall(kind, invocation, union, arms)
+            : null;
     }
 
     private static MatchKind? KindOf(IMethodSymbol method)

@@ -257,11 +257,11 @@ public sealed class CallSiteMigrationTest
             {
                 public static object Describe(Shape shape)
                 {
-                    var description = (object)(shape switch
+                    var description = shape switch
                     {
-                        Shape.Circle c => c.Radius,
-                        Shape.Rectangle => "rectangle",
-                    });
+                        Shape.Circle c => (object)c.Radius,
+                        Shape.Rectangle => (object)"rectangle",
+                    };
                     return description;
                 }
 
@@ -676,6 +676,297 @@ public sealed class CallSiteMigrationTest
             }
             """;
         await Verify(source, source);
+    }
+
+    [Fact]
+    public async Task ConvertsEveryArmToTheResultTypeOnItsOwn()
+    {
+        const string source =
+            """
+            using System;
+
+            namespace Shapes;
+
+            public sealed class Box
+            {
+            }
+
+            public static class Usage
+            {
+                public static object Boxed(Shape shape) => shape.{|FDU0002:Match<object>|}(_ => 1, _ => 2d);
+
+                public static Box Created(Shape shape)
+                {
+                    var box = shape.{|FDU0002:Match<Box>|}(_ => new(), _ => new());
+                    return box;
+                }
+
+                public static object Covariant(Shape shape, Func<Shape.Circle, string> circle, Func<Shape.Rectangle, string> rectangle)
+                {
+                    var result = shape.{|FDU0002:Match<object>|}(circle, rectangle);
+                    return result;
+                }
+            }
+            """;
+        const string fixedSource =
+            """
+            using System;
+
+            namespace Shapes;
+
+            public sealed class Box
+            {
+            }
+
+            public static class Usage
+            {
+                public static object Boxed(Shape shape) => shape switch
+                {
+                    Shape.Circle => (object)1,
+                    Shape.Rectangle => (object)2d,
+                };
+
+                public static Box Created(Shape shape)
+                {
+                    var box = shape switch
+                    {
+                        Shape.Circle => (Box)new(),
+                        Shape.Rectangle => (Box)new(),
+                    };
+                    return box;
+                }
+
+                public static object Covariant(Shape shape, Func<Shape.Circle, string> circle, Func<Shape.Rectangle, string> rectangle)
+                {
+                    var result = shape switch
+                    {
+                        Shape.Circle circle1 => (object)circle(circle1),
+                        Shape.Rectangle rectangle1 => (object)rectangle(rectangle1),
+                    };
+                    return result;
+                }
+            }
+            """;
+        await Verify(source, fixedSource);
+    }
+
+    [Fact]
+    public async Task DiscardsResultsInEveryVoidContextAndKeepsThrowingHandlersValid()
+    {
+        const string source =
+            """
+            using System;
+
+            namespace Shapes;
+
+            public static class Usage
+            {
+                public static void Touch(Shape shape) => shape.{|FDU0002:Match|}(circle: c => c.Radius, rectangle: r => r.Width);
+
+                public static void Reject(Shape shape)
+                {
+                    shape.{|FDU0002:Switch|}(
+                        circle: _ => throw new InvalidOperationException(),
+                        rectangle: r =>
+                        {
+                            Console.WriteLine(r);
+                            throw new ArgumentException(nameof(r));
+                        });
+                }
+
+                public static double Shadowed(Shape shape)
+                {
+                    return shape.{|FDU0002:Match|}(circle: c => c.Radius, rectangle: r => r.Width) + c();
+
+                    static double c() => 1;
+                }
+            }
+            """;
+        const string fixedSource =
+            """
+            using System;
+
+            namespace Shapes;
+
+            public static class Usage
+            {
+                public static void Touch(Shape shape) => _ = shape switch
+                {
+                    Shape.Circle c => c.Radius,
+                    Shape.Rectangle r => r.Width,
+                };
+
+                public static void Reject(Shape shape)
+                {
+                    switch (shape)
+                    {
+                        case Shape.Circle:
+                            throw new InvalidOperationException();
+                        case Shape.Rectangle r:
+                            Console.WriteLine(r);
+                            throw new ArgumentException(nameof(r));
+                    }
+                }
+
+                public static double Shadowed(Shape shape)
+                {
+                    return shape switch
+                    {
+                        Shape.Circle c1 => c1.Radius,
+                        Shape.Rectangle r => r.Width,
+                    } + c();
+
+                    static double c() => 1;
+                }
+            }
+            """;
+        await Verify(source, fixedSource);
+    }
+
+    /// <summary>The cases from the review of the first version, where a rewrite would not be equivalent.</summary>
+    [Fact]
+    public async Task ReportsWithoutFixWhereTheRewriteWouldChangeBehaviour()
+    {
+        const string source =
+            """
+            using System;
+            using System.IO;
+            using System.Linq;
+
+            namespace Shapes;
+
+            public sealed class Holder
+            {
+                public static Func<Shape.Circle, double> Static = c => c.Radius;
+
+                public Func<Shape.Circle, double> Handler = c => c.Radius;
+            }
+
+            public struct Counter
+            {
+                public int Count;
+
+                public void Add(Shape.Circle circle) => Count++;
+
+                public void Add(Shape.Rectangle rectangle) => Count++;
+            }
+
+            public sealed class Handler
+            {
+                public static implicit operator Func<Shape.Circle, double>(Handler handler) => c => c.Radius;
+            }
+
+            public static class Usage
+            {
+                public static double Directive(Shape shape)
+                    => shape.{|FDU0002:Match|}(
+            #if DEBUG
+                        circle: c => c.Radius,
+            #else
+                        circle: c => 0,
+            #endif
+                        rectangle: r => r.Width);
+
+                public static void DiscardNamed(Shape shape)
+                {
+                    int _ = 0;
+                    shape.{|FDU0002:Match|}(circle: c => 1, rectangle: r => 2);
+                    Console.WriteLine(_);
+                }
+
+                public static double? Conditional(Shape shape) => shape?.{|FDU0002:Match|}(circle: c => c.Radius, rectangle: r => r.Width);
+
+                public static IQueryable<double> Query(IQueryable<Shape> shapes)
+                    => from s in shapes select s.{|FDU0002:Match|}(circle: c => c.Radius, rectangle: r => r.Width);
+
+                public static double OtherObject(Shape shape, Holder holder) => shape.{|FDU0002:Match|}(holder.Handler, r => r.Width);
+
+                public static double StaticField(Shape shape) => shape.{|FDU0002:Match|}(Holder.Static, r => r.Width);
+
+                public static void MaybeNull(Shape shape, TextWriter writer) => shape.{|FDU0002:Switch|}(writer.WriteLine, writer.WriteLine);
+
+                public static void Struct(Shape shape, Counter counter) => shape.{|FDU0002:Switch|}(counter.Add, counter.Add);
+
+                public static double Converted(Shape shape, Handler handler) => shape.{|FDU0002:Match|}(handler, r => r.Width);
+
+                public static string Observed(Shape shape, int c) => shape.{|FDU0002:Match|}(circle: c => nameof(c), rectangle: r => "r");
+
+                public static void Declares(Shape shape, double area)
+                    => shape.{|FDU0002:Switch|}(circle: c => { var area = c.Radius; Console.WriteLine(area); }, rectangle: Console.WriteLine);
+            }
+            """;
+        var test = new CallSiteTest
+        {
+            TestState = { Sources = { Shape, source } },
+            FixedState = { Sources = { Shape, source } },
+        };
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task IgnoresEmptyUnionsAndMatchOverloadsForSomeCases()
+    {
+        const string source =
+            """
+            using System;
+
+            namespace Shapes;
+
+            public partial record Shape
+            {
+                public TResult Match<TResult>(Func<Circle, TResult> circle) => circle((Circle)this);
+            }
+
+            public closed partial record Empty
+            {
+                public TResult Match<TResult>() => throw new InvalidOperationException();
+
+                public void Switch() { }
+            }
+
+            public static class Usage
+            {
+                public static double OnlyCircles(Shape shape) => shape.Match(circle: c => c.Radius);
+
+                public static int Nothing(Empty empty)
+                {
+                    empty.Switch();
+                    return empty.Match<int>();
+                }
+            }
+            """;
+        await Verify(source, source);
+    }
+
+    [Fact]
+    public async Task ReportsWithoutFixForAnonymousCaseTypes()
+    {
+        const string source =
+            """
+            using System;
+
+            public closed partial record Result<T>
+            {
+                public TResult Match<TResult>(Func<Ok, TResult> ok, Func<Error, TResult> error)
+                    => this switch
+                    {
+                        Ok value => ok(value),
+                        Error value => error(value),
+                    };
+
+                public sealed partial record Ok(T Value) : Result<T>;
+
+                public sealed partial record Error(string Message) : Result<T>;
+            }
+
+            public static class Usage
+            {
+                public static int Get() => Make(new { Answer = 42 }).{|FDU0002:Match|}(ok: ok => ok.Value.Answer, error: _ => 0);
+
+                private static Result<T> Make<T>(T value) => new Result<T>.Ok(value);
+            }
+            """;
+        await VerifySingle(source, source);
     }
 
     private static async Task VerifySingle(string source, string fixedSource)
