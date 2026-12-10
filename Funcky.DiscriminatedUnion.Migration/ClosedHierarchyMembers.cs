@@ -17,33 +17,47 @@ internal sealed class ClosedHierarchyMembers
     private readonly DiscriminatedUnionModel _union;
     private readonly IReadOnlyList<UnionVariant> _variants;
     private readonly string _newLine;
+    private readonly OverriddenMembers _overridden;
+    private readonly IReadOnlyCollection<string> _typeParameterNames;
 
-    public ClosedHierarchyMembers(DiscriminatedUnionModel union, IReadOnlyList<UnionVariant> variants, string newLine)
+    public ClosedHierarchyMembers(DiscriminatedUnionModel union, IReadOnlyList<UnionVariant> variants, string newLine, OverriddenMembers overridden, IReadOnlyCollection<string> typeParameterNames)
     {
         _union = union;
         _variants = variants;
         _newLine = newLine;
+        _overridden = overridden;
+        _typeParameterNames = typeParameterNames;
     }
 
     private string Visibility => _union.GeneratedMethodOrClassVisibility;
 
     private string ResultType => _union.MatchResultTypeName;
 
+    /// <summary>
+    /// The local in each arm must not be a parameter name, nor a type parameter of <c>Match</c> (CS0412,
+    /// <c>MatchResultTypeName = "value"</c>) or of the union.
+    /// </summary>
     private string PatternVariable
         => Enumerable.Range(0, int.MaxValue)
             .Select(i => i == 0 ? "value" : $"value{i}")
-            .First(name => _variants.All(v => v.Parameter.TrimStart('@') != name));
+            .First(name => name != ResultType
+                && !_typeParameterNames.Contains(name)
+                && _variants.All(v => v.Parameter.TrimStart('@') != name));
+
+    private string MatchModifiers => _overridden.Match ? $"{Visibility} virtual" : Visibility;
+
+    private string SwitchModifiers => _overridden.Switch ? $"{Visibility} virtual" : Visibility;
 
     public string Match()
     {
         if (_variants.Count == 0)
         {
-            return $"{Visibility} {ResultType} Match<{ResultType}>() => throw new global::System.InvalidOperationException();";
+            return $"{MatchModifiers} {ResultType} Match<{ResultType}>() => throw new global::System.InvalidOperationException();";
         }
 
         var arms = _variants.InSwitchOrder().Select(v => $"{Indent2}{v.TypeName} {PatternVariable} => {v.Parameter}({PatternVariable}),");
         return Lines([
-            $"{Visibility} {ResultType} Match<{ResultType}>({Parameters(v => $"global::System.Func<{v.TypeName}, {ResultType}>")})",
+            $"{MatchModifiers} {ResultType} Match<{ResultType}>({Parameters(v => $"global::System.Func<{v.TypeName}, {ResultType}>")})",
             $"{Indent}=> this switch",
             $"{Indent}{{",
             .. arms,
@@ -54,7 +68,7 @@ internal sealed class ClosedHierarchyMembers
     {
         if (_variants.Count == 0)
         {
-            return $"{Visibility} void Switch() {{ }}";
+            return $"{SwitchModifiers} void Switch() {{ }}";
         }
 
         var sections = _variants.InSwitchOrder().SelectMany(v => new[]
@@ -64,7 +78,7 @@ internal sealed class ClosedHierarchyMembers
             $"{Indent3}break;",
         });
         return Lines([
-            $"{Visibility} void Switch({Parameters(v => $"global::System.Action<{v.TypeName}>")})",
+            $"{SwitchModifiers} void Switch({Parameters(v => $"global::System.Action<{v.TypeName}>")})",
             "{",
             $"{Indent}switch (this)",
             $"{Indent}{{",

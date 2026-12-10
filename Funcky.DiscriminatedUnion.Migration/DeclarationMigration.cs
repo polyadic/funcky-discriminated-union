@@ -29,10 +29,10 @@ internal static class DeclarationMigration
             .ToList();
         var text = await document.GetTextAsync(cancellationToken).ConfigureAwait(false);
         var newLine = DetectNewLine(text);
-        var members = new ClosedHierarchyMembers(union, variants, newLine);
+        var typeParameterNames = AllTypeParameterNames(unionSymbol);
+        var members = new ClosedHierarchyMembers(union, variants, newLine, HandWrittenOverrides(unionSymbol), typeParameterNames);
 
         var editor = new SolutionEditor(document.Project.Solution);
-
         foreach (var intermediate in AbstractIntermediateTypes(unionSymbol, variants))
         {
             await CloseAsync(editor, intermediate, cancellationToken).ConfigureAwait(false);
@@ -61,6 +61,22 @@ internal static class DeclarationMigration
         return await CleanUpAsync(editor.OriginalSolution, editor.GetChangedSolution(), cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Whether the fix can write an equivalent declaration:
+    /// <list type="bullet">
+    /// <item>With <c>#if</c> around the attribute, a case or other parts of the declaration, the union differs between
+    /// configurations, and the fix only sees the active one.</item>
+    /// <item>Under <c>Flatten</c>, an abstract type without concrete descendants had no <c>Match</c> parameter, because
+    /// it has no instances. A <c>switch</c> over the closed base still counts it as uncovered, even when it is closed
+    /// itself, so the written-out <c>Match</c> would not be exhaustive.</item>
+    /// </list>
+    /// </summary>
+    public static bool CanMigrate(TypeDeclarationSyntax declaration, SemanticModel semanticModel, CancellationToken cancellationToken)
+        => !Trivia.HasConditionalCompilation(declaration)
+            && !(semanticModel.GetDeclaredSymbol(declaration, cancellationToken) is { } union
+                && IsFlattened(union)
+                && HasAbstractBranchWithoutCases(declaration, union, semanticModel, cancellationToken));
+
     private static AttributeSyntax? FindDiscriminatedUnionAttribute(TypeDeclarationSyntax declaration, SemanticModel semanticModel, CancellationToken cancellationToken)
         => declaration.AttributeLists
             .SelectMany(list => list.Attributes)
@@ -88,6 +104,47 @@ internal static class DeclarationMigration
             .SelectMany(v => BaseTypesUpTo(v.Symbol, union))
             .Where(t => t.IsAbstract && !t.DeclaringSyntaxReferences.IsEmpty)
             .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+    private static bool HasAbstractBranchWithoutCases(TypeDeclarationSyntax declaration, INamedTypeSymbol union, SemanticModel semanticModel, CancellationToken cancellationToken)
+    {
+        var concrete = ClosedHierarchy.DerivedTypes(union).Where(t => !t.IsAbstract).ToList();
+        return declaration.DescendantNodes()
+            .OfType<TypeDeclarationSyntax>()
+            .Select(nested => semanticModel.GetDeclaredSymbol(nested, cancellationToken))
+            .OfType<INamedTypeSymbol>()
+            .Where(type => type.IsAbstract && type.InheritsFrom(union))
+            .Any(branch => !concrete.Any(c => c.InheritsFrom(branch)));
+    }
+
+    private static List<string> AllTypeParameterNames(INamedTypeSymbol type)
+    {
+        var names = new List<string>();
+
+        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
+        {
+            names.AddRange(current.TypeParameters.Select(t => t.Name));
+        }
+
+        return names;
+    }
+
+    private static bool IsFlattened(INamedTypeSymbol union)
+        => union.GetAttributes()
+            .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == WellKnownNames.DiscriminatedUnionAttribute)
+            ?.GetNamedArgumentOrDefault<bool>(SourceCodeSnippets.AttributeProperties.Flatten) ?? false;
+
+    /// <summary>Overrides of the generated members in source the user wrote, not in the generator's output.</summary>
+    private static OverriddenMembers HandWrittenOverrides(INamedTypeSymbol union)
+    {
+        var derived = ClosedHierarchy.DerivedTypes(union).ToList();
+        return new OverriddenMembers(IsOverridden("Match"), IsOverridden("Switch"));
+
+        bool IsOverridden(string name)
+            => derived
+                .SelectMany(type => type.GetMembers(name))
+                .OfType<IMethodSymbol>()
+                .Any(method => method.IsOverride && method.DeclaringSyntaxReferences.Any(r => !IsGeneratedUnionMembers(r.SyntaxTree)));
+    }
 
     private static IEnumerable<INamedTypeSymbol> BaseTypesUpTo(INamedTypeSymbol type, INamedTypeSymbol union)
     {
@@ -122,7 +179,7 @@ internal static class DeclarationMigration
                 && editor.OriginalSolution.GetDocumentId(declaration.SyntaxTree) is { } documentId)
             {
                 var documentEditor = await editor.GetDocumentEditorAsync(documentId, cancellationToken).ConfigureAwait(false);
-                documentEditor.ReplaceNode(declaration, (current, _) => ((TypeDeclarationSyntax)current).WithModifiers(RemoveAbstract(((TypeDeclarationSyntax)current).Modifiers)));
+                documentEditor.ReplaceNode(declaration, (current, _) => RemoveAbstract((TypeDeclarationSyntax)current));
             }
         }
     }
@@ -134,24 +191,54 @@ internal static class DeclarationMigration
         IReadOnlyList<MemberDeclarationSyntax> newMembers,
         string newLine)
     {
-        var leadingTrivia = declaration.GetLeadingTrivia();
-        var indentation = TriviaList(leadingTrivia.Reverse().TakeWhile(t => t.IsKind(SyntaxKind.WhitespaceTrivia)).Reverse());
-        var attributeLists = RemoveAttribute(declaration.AttributeLists, attributePosition)
-            .AddRange(jsonDerivedTypes.Select(a => a.WithLeadingTrivia(indentation).WithTrailingTrivia(EndOfLine(newLine))));
-
-        var rewritten = declaration
-            .WithAttributeLists(attributeLists)
-            .WithModifiers(ReplaceAbstractWithClosed(declaration.Modifiers));
-
-        return AddMembersAtStart(rewritten.WithLeadingTrivia(leadingTrivia), newMembers, newLine);
+        var withoutAttribute = RemoveAttribute(declaration, attributePosition);
+        var withJson = AddAttributeLists(withoutAttribute, jsonDerivedTypes, newLine);
+        var closed = withJson.WithModifiers(ReplaceAbstractWithClosed(withJson.Modifiers));
+        return AddMembersAtStart(closed, newMembers, newLine);
     }
 
-    private static SyntaxList<AttributeListSyntax> RemoveAttribute(SyntaxList<AttributeListSyntax> lists, (int List, int Attribute) position)
+    /// <summary>
+    /// Removes <c>[DiscriminatedUnion]</c>. When its list goes away, the documentation and comments around it move to
+    /// the next token instead of being dropped.
+    /// </summary>
+    private static TypeDeclarationSyntax RemoveAttribute(TypeDeclarationSyntax declaration, (int List, int Attribute) position)
     {
-        var list = lists[position.List];
-        return list.Attributes.Count == 1
-            ? lists.RemoveAt(position.List)
-            : lists.Replace(list, list.WithAttributes(list.Attributes.RemoveAt(position.Attribute)));
+        var list = declaration.AttributeLists[position.List];
+
+        if (list.Attributes.Count > 1)
+        {
+            return declaration.WithAttributeLists(declaration.AttributeLists.Replace(list, list.WithAttributes(list.Attributes.RemoveAt(position.Attribute))));
+        }
+
+        var next = list.GetLastToken().GetNextToken();
+        var moved = declaration.ReplaceToken(next, next.WithLeadingTrivia(Trivia.MergeIntoNext(list.GetLeadingTrivia(), list.GetTrailingTrivia(), next.LeadingTrivia)));
+        return moved.WithAttributeLists(moved.AttributeLists.RemoveAt(position.List));
+    }
+
+    /// <summary>
+    /// Appends attribute lists, one per line. Without any lists left, the first new one takes over the documentation
+    /// and indentation of the declaration's first token.
+    /// </summary>
+    private static TypeDeclarationSyntax AddAttributeLists(TypeDeclarationSyntax declaration, IReadOnlyList<AttributeListSyntax> lists, string newLine)
+    {
+        if (lists.Count == 0)
+        {
+            return declaration;
+        }
+
+        var firstToken = declaration.GetFirstToken();
+        var indentation = Trivia.Indentation(declaration.AttributeLists.Count > 0
+            ? declaration.AttributeLists.Last().GetLastToken().GetNextToken().LeadingTrivia
+            : firstToken.LeadingTrivia);
+        var formatted = lists.Select(l => l.WithLeadingTrivia(indentation).WithTrailingTrivia(EndOfLine(newLine))).ToList();
+
+        if (declaration.AttributeLists.Count == 0)
+        {
+            formatted[0] = formatted[0].WithLeadingTrivia(firstToken.LeadingTrivia);
+            declaration = declaration.ReplaceToken(firstToken, firstToken.WithLeadingTrivia(indentation));
+        }
+
+        return declaration.WithAttributeLists(declaration.AttributeLists.AddRange(formatted));
     }
 
     private static (int List, int Attribute) AttributePosition(TypeDeclarationSyntax declaration, AttributeSyntax attribute)
@@ -179,10 +266,20 @@ internal static class DeclarationMigration
         return modifiers.Insert(partialIndex >= 0 ? partialIndex : modifiers.Count, Token(SyntaxKind.ClosedKeyword).WithTrailingTrivia(Space));
     }
 
-    private static SyntaxTokenList RemoveAbstract(SyntaxTokenList modifiers)
+    /// <summary>Removes <c>abstract</c> from another part; documentation or comments on it move to the next token.</summary>
+    private static TypeDeclarationSyntax RemoveAbstract(TypeDeclarationSyntax declaration)
     {
-        var index = modifiers.IndexOf(SyntaxKind.AbstractKeyword);
-        return index >= 0 ? modifiers.RemoveAt(index) : modifiers;
+        var index = declaration.Modifiers.IndexOf(SyntaxKind.AbstractKeyword);
+
+        if (index < 0)
+        {
+            return declaration;
+        }
+
+        var @abstract = declaration.Modifiers[index];
+        var next = @abstract.GetNextToken();
+        var moved = declaration.ReplaceToken(next, next.WithLeadingTrivia(Trivia.MergeIntoNext(@abstract.LeadingTrivia, @abstract.TrailingTrivia, next.LeadingTrivia)));
+        return moved.WithModifiers(moved.Modifiers.RemoveAt(index));
     }
 
     private static TypeDeclarationSyntax AddMembersAtStart(TypeDeclarationSyntax declaration, IReadOnlyList<MemberDeclarationSyntax> newMembers, string newLine)

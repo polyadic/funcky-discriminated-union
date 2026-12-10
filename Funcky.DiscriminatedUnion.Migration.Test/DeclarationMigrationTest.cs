@@ -835,6 +835,266 @@ public sealed class DeclarationMigrationTest
         await test.RunAsync();
     }
 
+    [Fact]
+    public async Task AvoidsTypeParameterNamesForThePatternVariable()
+    {
+        const string source =
+            """
+            [Funcky.DiscriminatedUnion(MatchResultTypeName = "value")]
+            public abstract partial record {|FDU0001:Union|}
+            {
+                public sealed partial record Variant : Union;
+            }
+            """;
+        const string fixedSource =
+            """
+            using System;
+
+            public closed partial record Union
+            {
+                public value Match<value>(Func<Variant, value> variant)
+                    => this switch
+                    {
+                        Variant value1 => variant(value1),
+                    };
+
+                public void Switch(Action<Variant> variant)
+                {
+                    switch (this)
+                    {
+                        case Variant value1:
+                            variant(value1);
+                            break;
+                    }
+                }
+
+                public sealed partial record Variant : Union;
+            }
+            """;
+        await Verify(source, fixedSource);
+    }
+
+    [Fact]
+    public async Task KeepsMatchVirtualWhenHandWrittenCodeOverridesIt()
+    {
+        const string source =
+            """
+            using System;
+            using Funcky;
+
+            [DiscriminatedUnion]
+            public abstract partial record {|FDU0001:Shape|}
+            {
+                public partial record Circle(double Radius) : Shape;
+
+                public sealed partial record Square(double Side) : Shape;
+            }
+
+            public sealed record Ring(double Radius) : Shape.Circle(Radius)
+            {
+                public override TResult Match<TResult>(Func<Shape.Circle, TResult> circle, Func<Shape.Square, TResult> square)
+                    => circle(this);
+            }
+            """;
+        const string fixedSource =
+            """
+            using System;
+            using Funcky;
+
+            public closed partial record Shape
+            {
+                public virtual TResult Match<TResult>(Func<Circle, TResult> circle, Func<Square, TResult> square)
+                    => this switch
+                    {
+                        Circle value => circle(value),
+                        Square value => square(value),
+                    };
+
+                public void Switch(Action<Circle> circle, Action<Square> square)
+                {
+                    switch (this)
+                    {
+                        case Circle value:
+                            circle(value);
+                            break;
+                        case Square value:
+                            square(value);
+                            break;
+                    }
+                }
+
+                public partial record Circle(double Radius) : Shape;
+
+                public sealed partial record Square(double Side) : Shape;
+            }
+
+            public sealed record Ring(double Radius) : Shape.Circle(Radius)
+            {
+                public override TResult Match<TResult>(Func<Shape.Circle, TResult> circle, Func<Shape.Square, TResult> square)
+                    => circle(this);
+            }
+            """;
+        await Verify(source, fixedSource);
+    }
+
+    /// <summary>
+    /// Closing <c>Reserved</c> does not help: a switch over the closed base still reports it as uncovered (CS8509),
+    /// although it has no instances. Without a Match parameter for it there is no equivalent arm.
+    /// </summary>
+    [Fact]
+    public async Task ReportsWithoutFixForFlattenedAbstractBranchesWithoutConcreteCases()
+    {
+        const string source =
+            """
+            [Funcky.DiscriminatedUnion(Flatten = true)]
+            public abstract partial record {|FDU0001:Node|}
+            {
+                public sealed partial record Leaf : Node;
+
+                public abstract partial record Reserved : Node;
+            }
+            """;
+        var test = new DeclarationTest { TestCode = source };
+        test.FixedState.Sources.Add(source);
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task KeepsCommentsAroundTheRemovedAttributeAndAbstractModifier()
+    {
+        var test = new DeclarationTest
+        {
+            TestState =
+            {
+                Sources =
+                {
+                    """
+                    namespace Shapes
+                    {
+                        /// <summary>A shape.</summary>
+                        [Funcky.DiscriminatedUnion] // generated Match
+                        // keep this note
+                        public partial record {|FDU0001:Shape|}
+                        {
+                            public sealed partial record Circle : Shape;
+                        }
+
+                        [System.Serializable] [Funcky.DiscriminatedUnion] public partial record {|FDU0001:Other|}
+                        {
+                            public sealed partial record Case : Other;
+                        }
+                    }
+                    """,
+                    """
+                    namespace Shapes
+                    {
+                        /// <summary>The other part.</summary>
+                        abstract partial record Shape;
+
+                        abstract partial record Other;
+                    }
+                    """,
+                },
+            },
+            FixedState =
+            {
+                Sources =
+                {
+                    """
+                    using System;
+
+                    namespace Shapes
+                    {
+                        /// <summary>A shape.</summary>
+                        // generated Match
+                        // keep this note
+                        public closed partial record Shape
+                        {
+                            public TResult Match<TResult>(Func<Circle, TResult> circle)
+                                => this switch
+                                {
+                                    Circle value => circle(value),
+                                };
+
+                            public void Switch(Action<Circle> circle)
+                            {
+                                switch (this)
+                                {
+                                    case Circle value:
+                                        circle(value);
+                                        break;
+                                }
+                            }
+
+                            public sealed partial record Circle : Shape;
+                        }
+
+                        [System.Serializable] public closed partial record Other
+                        {
+                            public TResult Match<TResult>(Func<Case, TResult> @case)
+                                => this switch
+                                {
+                                    Case value => @case(value),
+                                };
+
+                            public void Switch(Action<Case> @case)
+                            {
+                                switch (this)
+                                {
+                                    case Case value:
+                                        @case(value);
+                                        break;
+                                }
+                            }
+
+                            public sealed partial record Case : Other;
+                        }
+                    }
+                    """,
+                    """
+                    namespace Shapes
+                    {
+                        /// <summary>The other part.</summary>
+                        partial record Shape;
+
+                        partial record Other;
+                    }
+                    """,
+                },
+            },
+        };
+        await test.RunAsync();
+    }
+
+    [Fact]
+    public async Task ReportsWithoutFixWhenTheDeclarationDependsOnConditionalCompilation()
+    {
+        const string source =
+            """
+            #define FEATURE
+
+            #if FEATURE
+            [Funcky.DiscriminatedUnion]
+            #endif
+            public abstract partial record {|FDU0001:Guarded|}
+            {
+                public sealed partial record Case : Guarded;
+            }
+
+            [Funcky.DiscriminatedUnion]
+            public abstract partial record {|FDU0001:Shape|}
+            {
+                public sealed partial record Circle : Shape;
+            #if FEATURE
+                public sealed partial record Square : Shape;
+            #endif
+            }
+            """;
+        var test = new DeclarationTest { TestCode = source };
+        test.FixedState.Sources.Add(source);
+        await test.RunAsync();
+    }
+
     private static async Task Verify(string source, string fixedSource, params DiagnosticResult[] remainingDiagnostics)
     {
         var test = new DeclarationTest

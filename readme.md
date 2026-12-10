@@ -21,7 +21,8 @@ Studio with the same compiler) and C# 15, every `[DiscriminatedUnion]` gets the 
 * removes `[DiscriminatedUnion]` and declares the type `closed` instead of `abstract`
   (with `Flatten`, abstract types between the union and its variants become `closed` too, so a `switch` stays exhaustive),
 * writes `Match` and `Switch` into the type as `switch` over the closed hierarchy, with the same signatures,
-  visibility (`NonExhaustive`) and type parameter name (`MatchResultTypeName`) as before,
+  visibility (`NonExhaustive`) and type parameter name (`MatchResultTypeName`) as before; they stay `virtual` if
+  your own code overrides them,
 * writes the `Partition` extension if you used `GeneratePartitionExtension`,
 * writes the `[JsonDerivedType]` attributes the generator added for you. Without them, serializing the missing cases
   would compile but fail at runtime.
@@ -32,6 +33,11 @@ or from the command line:
 ```sh
 dotnet format analyzers --diagnostics FDU0001 --severity info
 ```
+
+FDU0001 is reported without a fix where the fix cannot see the whole union: when `#if` decides about the attribute
+or a case, and in a multi-targeting project while one of its target frameworks does not support `closed`
+(see below). With `Flatten`, an abstract type without any concrete case blocks the fix too: a `switch` over the
+closed base would still expect an arm for it.
 
 Once the migrated `Match` and `Switch` are no longer used, delete them and remove the package reference.
 
