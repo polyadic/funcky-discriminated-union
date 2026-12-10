@@ -74,13 +74,32 @@ public sealed class BehaviourTest
                     log.Add(node.Match(keyword: _ => "keyword", integer: _ => "integer", @byte: _ => "byte"));
                 }
 
+                return string.Join("\n", log);
+            }
+
+            public static string Null()
+            {
+                var log = new List<string>();
+                Shape shape = null!;
+
                 try
                 {
-                    ((Shape)null!).Match(circle: _ => 0, square: _ => 0);
+                    shape.Match(circle: _ => 0, square: _ => 0);
+                    log.Add("Match: no exception");
                 }
                 catch (Exception exception)
                 {
-                    log.Add(exception.GetType().Name);
+                    log.Add($"Match: {exception.GetType().Name}");
+                }
+
+                try
+                {
+                    shape.Switch(circle: _ => { }, square: _ => { });
+                    log.Add("Switch: no exception");
+                }
+                catch (Exception exception)
+                {
+                    log.Add($"Switch: {exception.GetType().Name}");
                 }
 
                 return string.Join("\n", log);
@@ -93,29 +112,52 @@ public sealed class BehaviourTest
     {
         using var workspace = new AdhocWorkspace();
         var before = CreateProject(workspace, Scenario);
-        var after = await ApplyAllDeclarationFixesAsync(before);
-        var fixedSource = (await after.Documents.Single().GetTextAsync()).ToString();
+        var declarationsMigrated = await ApplyAllFixesAsync(before, new DeclarationMigrationAnalyzer(), new DeclarationMigrationCodeFix());
+        var callSitesMigrated = await ApplyAllFixesAsync(declarationsMigrated, new CallSiteMigrationAnalyzer(), new CallSiteMigrationCodeFix());
+        var declarationsSource = await SourceOf(declarationsMigrated);
+        var callSitesSource = await SourceOf(callSitesMigrated);
 
-        Assert.Contains("closed partial record Shape", fixedSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("[DiscriminatedUnion", fixedSource, StringComparison.Ordinal);
+        Assert.Contains("closed partial record Shape", declarationsSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("[DiscriminatedUnion", declarationsSource, StringComparison.Ordinal);
+        Assert.DoesNotContain(".Match(", callSitesSource, StringComparison.Ordinal);
+        Assert.DoesNotContain(".Switch(", callSitesSource, StringComparison.Ordinal);
 
-        var expected = await RunAsync(before);
-        var actual = await RunAsync(after);
-
-        Assert.Equal(expected, actual);
-        Assert.Contains("""{"$type":"Circle","Radius":1}""", actual, StringComparison.Ordinal);
-        Assert.Contains("byte", actual, StringComparison.Ordinal);
+        var expected = await RunAsync(before, "Run");
+        Assert.Equal(expected, await RunAsync(declarationsMigrated, "Run"));
+        Assert.Equal(expected, await RunAsync(callSitesMigrated, "Run"));
+        Assert.Contains("""{"$type":"Circle","Radius":1}""", expected, StringComparison.Ordinal);
+        Assert.Contains("byte", expected, StringComparison.Ordinal);
     }
 
-    private static async Task<Project> ApplyAllDeclarationFixesAsync(Project project)
+    /// <summary>
+    /// The one difference, by design (polyadic/funcky#1083): a null receiver. Match and Switch threw a
+    /// NullReferenceException. A switch expression throws a SwitchExpressionException, a switch statement does nothing.
+    /// </summary>
+    [Fact]
+    public async Task NullReceiversOnlyChangeOnceCallSitesAreRewritten()
     {
-        var analyzers = ImmutableArray.Create<DiagnosticAnalyzer>(new DeclarationMigrationAnalyzer());
+        using var workspace = new AdhocWorkspace();
+        var before = CreateProject(workspace, Scenario);
+        var declarationsMigrated = await ApplyAllFixesAsync(before, new DeclarationMigrationAnalyzer(), new DeclarationMigrationCodeFix());
+        var callSitesMigrated = await ApplyAllFixesAsync(declarationsMigrated, new CallSiteMigrationAnalyzer(), new CallSiteMigrationCodeFix());
 
-        for (var iteration = 0; iteration < 10; iteration++)
+        const string threw = "Match: NullReferenceException\nSwitch: NullReferenceException";
+        Assert.Equal(threw, await RunAsync(before, "Null"));
+        Assert.Equal(threw, await RunAsync(declarationsMigrated, "Null"));
+        Assert.Equal("Match: SwitchExpressionException\nSwitch: no exception", await RunAsync(callSitesMigrated, "Null"));
+    }
+
+    private static async Task<string> SourceOf(Project project) => (await project.Documents.Single().GetTextAsync()).ToString();
+
+    private static async Task<Project> ApplyAllFixesAsync(Project project, DiagnosticAnalyzer analyzer, CodeFixProvider codeFix)
+    {
+        var analyzers = ImmutableArray.Create(analyzer);
+
+        for (var iteration = 0; iteration < 50; iteration++)
         {
             var compilation = (await project.GetCompilationAsync())!;
             var diagnostic = (await compilation.WithAnalyzers(analyzers).GetAnalyzerDiagnosticsAsync())
-                .FirstOrDefault(d => d.Id == Diagnostics.MigrateDeclaration.Id);
+                .FirstOrDefault(d => codeFix.FixableDiagnosticIds.Contains(d.Id));
 
             if (diagnostic is null)
             {
@@ -124,12 +166,13 @@ public sealed class BehaviourTest
 
             CodeAction? action = null;
             var document = project.GetDocument(diagnostic.Location.SourceTree)!;
-            await new DeclarationMigrationCodeFix().RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic, (a, _) => action ??= a, CancellationToken.None));
-            var operations = await action!.GetOperationsAsync(CancellationToken.None);
+            await codeFix.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic, (a, _) => action ??= a, CancellationToken.None));
+            Assert.True(action is not null, $"No fix offered for {diagnostic}");
+            var operations = await action.GetOperationsAsync(CancellationToken.None);
             project = operations.OfType<ApplyChangesOperation>().Single().ChangedSolution.GetProject(project.Id)!;
         }
 
-        throw new InvalidOperationException("The declaration fix did not converge.");
+        throw new InvalidOperationException("The fix did not converge.");
     }
 
     private static Project CreateProject(AdhocWorkspace workspace, string source)
@@ -153,7 +196,7 @@ public sealed class BehaviourTest
         return solution.GetProject(projectId)!;
     }
 
-    private static async Task<string> RunAsync(Project project)
+    private static async Task<string> RunAsync(Project project, string method)
     {
         var compilation = (await project.GetCompilationAsync())!;
         using var stream = new MemoryStream();
@@ -166,7 +209,7 @@ public sealed class BehaviourTest
         try
         {
             var program = context.LoadFromStream(stream).GetType("Scenario.Program")!;
-            return (string)program.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null)!;
+            return (string)program.GetMethod(method, BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null)!;
         }
         finally
         {

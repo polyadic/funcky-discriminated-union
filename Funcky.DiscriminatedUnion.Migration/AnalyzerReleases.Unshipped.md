@@ -6,3 +6,4 @@
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 FDU0001 | Migration | Info | DeclarationMigrationAnalyzer
+FDU0002 | Migration | Info | CallSiteMigrationAnalyzer

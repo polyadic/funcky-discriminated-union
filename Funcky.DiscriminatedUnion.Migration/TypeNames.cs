@@ -19,18 +19,21 @@ internal static class TypeNames
         return false;
     }
 
+    public static IReadOnlyList<UnionVariant> InSwitchOrder(this IReadOnlyList<UnionVariant> variants)
+        => variants.DerivedFirst(v => v.Symbol);
+
     /// <summary>
     /// Under <c>Flatten</c> a variant can derive from another variant. The generator relied on virtual dispatch;
-    /// a <c>switch</c> takes the first matching arm, so every type goes before its base types.
+    /// a <c>switch</c> takes the first matching arm, so every type goes before its base types. Otherwise the order stays.
     /// </summary>
-    public static IReadOnlyList<UnionVariant> InSwitchOrder(this IReadOnlyList<UnionVariant> variants)
+    public static IReadOnlyList<T> DerivedFirst<T>(this IEnumerable<T> items, Func<T, ITypeSymbol> typeOf)
     {
-        var ordered = new List<UnionVariant>(variants.Count);
+        var ordered = new List<T>();
 
-        foreach (var variant in variants)
+        foreach (var item in items)
         {
-            var firstBase = ordered.FindIndex(o => variant.Symbol.InheritsFrom(o.Symbol));
-            ordered.Insert(firstBase < 0 ? ordered.Count : firstBase, variant);
+            var firstBase = ordered.FindIndex(o => typeOf(item).InheritsFrom(typeOf(o)));
+            ordered.Insert(firstBase < 0 ? ordered.Count : firstBase, item);
         }
 
         return ordered;

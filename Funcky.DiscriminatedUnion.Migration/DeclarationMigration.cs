@@ -214,23 +214,13 @@ internal static class DeclarationMigration
             .WithTrailingTrivia(EndOfLine(newLine))
             .WithAdditionalAnnotations(Formatter.Annotation, Simplifier.Annotation, Simplifier.AddImportsAnnotation);
 
-    private static string DetectNewLine(Microsoft.CodeAnalysis.Text.SourceText text)
-        => text.Lines.Count > 1 && text.ToString(Microsoft.CodeAnalysis.Text.TextSpan.FromBounds(text.Lines[0].End, text.Lines[0].EndIncludingLineBreak)) is { Length: > 0 } lineBreak
-            ? lineBreak
-            : "\n";
+    private static string DetectNewLine(Microsoft.CodeAnalysis.Text.SourceText text) => DocumentCleanup.DetectNewLine(text);
 
     private static async Task<Solution> CleanUpAsync(Solution originalSolution, Solution solution, CancellationToken cancellationToken)
     {
         foreach (var documentId in solution.GetChanges(originalSolution).GetProjectChanges().SelectMany(p => p.GetChangedDocuments()).ToList())
         {
-            var document = solution.GetDocument(documentId)!;
-            document = await ImportAdder.AddImportsAsync(document, Simplifier.AddImportsAnnotation, cancellationToken: cancellationToken).ConfigureAwait(false);
-            document = await Simplifier.ReduceAsync(document, Simplifier.Annotation, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            // Keep the file's line endings, whatever the machine running the fix uses.
-            var options = await document.GetOptionsAsync(cancellationToken).ConfigureAwait(false);
-            var newLine = DetectNewLine(await document.GetTextAsync(cancellationToken).ConfigureAwait(false));
-            document = await Formatter.FormatAsync(document, Formatter.Annotation, options.WithChangedOption(FormattingOptions.NewLine, newLine), cancellationToken).ConfigureAwait(false);
+            var document = await DocumentCleanup.CleanUpAsync(solution.GetDocument(documentId)!, cancellationToken).ConfigureAwait(false);
             solution = document.Project.Solution;
         }
 

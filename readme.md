@@ -31,7 +31,41 @@ or from the command line:
 dotnet format analyzers --diagnostics FDU0001 --severity info
 ```
 
-Once the migrated `Match` and `Switch` are no longer used, delete them and remove the package reference.
+### Call sites
+Once a type is closed, every call to its `Match` or `Switch` gets the suggestion **FDU0002**. Its code fix turns
+`Match` into a `switch` expression and `Switch` into a `switch` statement:
+
+```cs
+var area = shape.Match(
+    circle: c => Math.PI * c.Radius * c.Radius,
+    rectangle: r => r.Width * r.Height);
+
+// becomes
+var area = shape switch
+{
+    Shape.Circle c => Math.PI * c.Radius * c.Radius,
+    Shape.Rectangle r => r.Width * r.Height,
+};
+```
+
+Positional arguments, method groups (`rectangle: Area` becomes `Shape.Rectangle rectangle => Area(rectangle)`),
+delegates in locals and fields, unused lambda parameters (a type pattern), clashing names (renamed),
+`Flatten` (derived cases first), nested calls and explicit `Match<TResult>` (a cast keeps the type) are handled.
+Where the result would not be equivalent, FDU0002 is reported without a fix and you rewrite the call by hand:
+a `Match` lambda with more than a `return`, a `Switch` lambda that returns early, `async` lambdas, arguments
+with side effects (a property or method call that yields the delegate), calls on a case type instead of the
+union, and calls inside expression trees.
+
+One behaviour changes on purpose: on a `null` receiver, `Match` and `Switch` threw a `NullReferenceException`.
+A `switch` expression throws a `SwitchExpressionException`, and a `switch` statement does nothing. With nullable
+reference types enabled, the compiler warns about such receivers.
+
+```sh
+dotnet format analyzers --diagnostics FDU0002 --severity info
+```
+
+Run FDU0001 first, then FDU0002. Once nothing calls the migrated `Match` and `Switch` any more, delete them and
+remove the package reference.
 
 ### Older target frameworks
 `closed` needs the attribute `System.Runtime.CompilerServices.IsClosedTypeAttribute`, which .NET 11 provides. When you
