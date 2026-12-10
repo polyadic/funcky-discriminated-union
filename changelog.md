@@ -8,6 +8,7 @@ This is the final release. It helps you migrate to the closed hierarchies of C# 
   and `Switch` calls into `switch` statements. Calls the fix cannot rewrite equivalently are reported without a fix.
 * The analyzer only loads with the .NET 11 SDK (Roslyn 5.12) or later. The generator itself is unchanged and keeps working
   with older SDKs and Visual Studio versions.
+
 ## 1.2.2
 * Announce the retirement of this generator: C# gets native union types with .NET 11, and Funcky.DiscriminatedUnion is retired
   together with Funcky 4.0.0. See [polyadic/funcky#900](https://github.com/polyadic/funcky/issues/900). No functional changes.

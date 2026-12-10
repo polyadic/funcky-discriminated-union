@@ -14,7 +14,7 @@
         <Authors>Polyadic</Authors>
         <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
         <PackageProjectUrl>https://github.com/polyadic/funcky-discriminated-union</PackageProjectUrl>
-        <Description>A source generator that generates `Match` methods for all your discriminated unions needs. ✨ Retiring: C# gets native union types with .NET 11, and this generator is retired together with Funcky 4.0.0 (see https://github.com/polyadic/funcky/issues/900). With the .NET 11 SDK, a code fix migrates your unions to C# 15 closed hierarchies.</Description>
+        <Description>A source generator that generates `Match` methods for all your discriminated unions needs. ✨ Retired: C# has native union types and closed hierarchies since .NET 11. This final version ships code fixes that migrate your unions and their callers to C# 15 closed hierarchies (see https://github.com/polyadic/funcky/issues/900).</Description>
         <PackageTags>Funcky Discriminated Tagged Union Algebraic</PackageTags>
         <PackageReadmeFile>readme.md</PackageReadmeFile>
     </PropertyGroup>

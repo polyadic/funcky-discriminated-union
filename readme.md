@@ -2,9 +2,11 @@
 A source generator that generates `Match` methods for all your discriminated unions needs. ✨
 
 > [!IMPORTANT]
-> **This generator is retiring.** C# gets native `union` types and `closed` hierarchies with .NET 11, which cover what
-> `[DiscriminatedUnion]` generates today. Funcky.DiscriminatedUnion is retired together with the Funcky 4.0.0 release:
-> it receives no new features, and the final version stays on NuGet for the 3.x line but is not maintained afterwards.
+> **This generator is retired.** C# has native `union` types and `closed` hierarchies since .NET 11, which cover what
+> `[DiscriminatedUnion]` generated. Funcky.DiscriminatedUnion retired together with the Funcky 4.0.0 release: 1.3.0 is
+> the final version, it stays on NuGet and receives no further changes, and the repository is archived.
+> 1.3.0 brings code fixes that migrate your unions and their callers to closed hierarchies, see
+> [Migrating to closed hierarchies](#migrating-to-closed-hierarchies).
 > Details and discussion: [polyadic/funcky#900](https://github.com/polyadic/funcky/issues/900).
 
 [![NuGet Version](https://img.shields.io/nuget/v/Funcky.DiscriminatedUnion)](https://www.nuget.org/packages/Funcky.DiscriminatedUnion)
@@ -19,7 +21,8 @@ Studio with the same compiler) and C# 15, every `[DiscriminatedUnion]` gets the 
 * removes `[DiscriminatedUnion]` and declares the type `closed` instead of `abstract`
   (with `Flatten`, abstract types between the union and its variants become `closed` too, so a `switch` stays exhaustive),
 * writes `Match` and `Switch` into the type as `switch` over the closed hierarchy, with the same signatures,
-  visibility (`NonExhaustive`) and type parameter name (`MatchResultTypeName`) as before,
+  visibility (`NonExhaustive`) and type parameter name (`MatchResultTypeName`) as before; they stay `virtual` if
+  your own code overrides them,
 * writes the `Partition` extension if you used `GeneratePartitionExtension`,
 * writes the `[JsonDerivedType]` attributes the generator added for you. Without them, serializing the missing cases
   would compile but fail at runtime.
@@ -30,6 +33,11 @@ or from the command line:
 ```sh
 dotnet format analyzers --diagnostics FDU0001 --severity info
 ```
+
+FDU0001 is reported without a fix where the fix cannot see the whole union: when `#if` decides about the attribute
+or a case, and in a multi-targeting project while one of its target frameworks does not support `closed`
+(see below). With `Flatten`, an abstract type without any concrete case blocks the fix too: a `switch` over the
+closed base would still expect an arm for it.
 
 ### Call sites
 Once a type is closed, every call to its `Match` or `Switch` gets the suggestion **FDU0002**. Its code fix turns
@@ -216,7 +224,6 @@ partial record Shape
 ```
 
 </details>
-
 
 ### `GeneratePartitionExtension`
 Set `GeneratePartitionExtension` to true to auto-generate partition methods for `IEnumerable<T>` of your type.
