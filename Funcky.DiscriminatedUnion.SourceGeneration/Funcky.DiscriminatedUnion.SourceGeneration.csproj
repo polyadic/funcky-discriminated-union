@@ -9,12 +9,12 @@
         <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     </PropertyGroup>
     <PropertyGroup Label="NuGet Metadata">
-        <Version>1.2.2</Version>
+        <Version>1.3.0</Version>
         <PackageId>Funcky.DiscriminatedUnion</PackageId>
         <Authors>Polyadic</Authors>
         <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
         <PackageProjectUrl>https://github.com/polyadic/funcky-discriminated-union</PackageProjectUrl>
-        <Description>A source generator that generates `Match` methods for all your discriminated unions needs. ✨ Retiring: C# gets native union types with .NET 11, and this generator is retired together with Funcky 4.0.0 (see https://github.com/polyadic/funcky/issues/900).</Description>
+        <Description>A source generator that generates `Match` methods for all your discriminated unions needs. ✨ Retiring: C# gets native union types with .NET 11, and this generator is retired together with Funcky 4.0.0 (see https://github.com/polyadic/funcky/issues/900). With the .NET 11 SDK, a code fix migrates your unions to C# 15 closed hierarchies.</Description>
         <PackageTags>Funcky Discriminated Tagged Union Algebraic</PackageTags>
         <PackageReadmeFile>readme.md</PackageReadmeFile>
     </PropertyGroup>
@@ -25,9 +25,17 @@
      <ItemGroup Label="Packaging">
         <None Include="..\readme.md" Link="readme.md" Pack="true" PackagePath="\"/>
     </ItemGroup>
+    <ItemGroup Label="Packaging">
+        <!-- The migration analyzers and code fixes are built against Roslyn 5.12 (SDK 11.0.100) and only ship inside this package. -->
+        <ProjectReference Include="..\Funcky.DiscriminatedUnion.Migration\Funcky.DiscriminatedUnion.Migration.csproj" ReferenceOutputAssembly="false" />
+    </ItemGroup>
     <Target Name="_AddAnalyzerToNugetPackage" BeforeTargets="GenerateNuspec">
+        <MSBuild Projects="..\Funcky.DiscriminatedUnion.Migration\Funcky.DiscriminatedUnion.Migration.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
+            <Output TaskParameter="TargetOutputs" ItemName="_MigrationAnalyzerAssembly" />
+        </MSBuild>
         <ItemGroup>
             <_PackageFiles Include="$(OutputPath)\$(AssemblyName).dll" PackagePath="analyzers/dotnet/cs" />
+            <_PackageFiles Include="@(_MigrationAnalyzerAssembly)" PackagePath="analyzers/dotnet/roslyn5.12/cs" />
         </ItemGroup>
     </Target>
     <PropertyGroup Label="Deterministic Builds and Source Link">

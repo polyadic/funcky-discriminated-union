@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <AssemblyName>Funcky.DiscriminatedUnion.Migration</AssemblyName>
+        <RootNamespace>Funcky.DiscriminatedUnion.Migration</RootNamespace>
+        <TargetFramework>netstandard2.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <LangVersion>14.0</LangVersion>
+        <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+        <IsPackable>false</IsPackable>
+        <!-- RS1038: analyzers and code fixes share this assembly on purpose (one versioned analyzer folder, one assembly).
+             The analyzers never touch Workspaces types, so command line builds load them without Workspaces. -->
+        <NoWarn>$(NoWarn);RS1038</NoWarn>
+    </PropertyGroup>
+    <ItemGroup>
+        <InternalsVisibleTo Include="Funcky.DiscriminatedUnion.Migration.Test" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- The migration needs the `closed` keyword (Roslyn 5.9+). It is packed to analyzers/dotnet/roslyn5.12/cs,
+             so compilers older than the one in SDK 11.0.100 never load it. The generator stays on Roslyn 4.0.1. -->
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.12.0" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" PrivateAssets="all" />
+        <PackageReference Include="PolySharp" Version="1.15.0" PrivateAssets="all" />
+    </ItemGroup>
+    <ItemGroup Label="Generator parser, shared so the migration finds exactly the variants the generator found">
+        <Compile Include="..\Funcky.DiscriminatedUnion.SourceGeneration\AttributeDataExtensions.cs" Link="SourceGeneration\%(Filename)%(Extension)" />
+        <Compile Include="..\Funcky.DiscriminatedUnion.SourceGeneration\DiscriminatedUnion.cs" Link="SourceGeneration\%(Filename)%(Extension)" />
+        <Compile Include="..\Funcky.DiscriminatedUnion.SourceGeneration\Functional.cs" Link="SourceGeneration\%(Filename)%(Extension)" />
+        <Compile Include="..\Funcky.DiscriminatedUnion.SourceGeneration\Parser.cs" Link="SourceGeneration\%(Filename)%(Extension)" />
+        <Compile Include="..\Funcky.DiscriminatedUnion.SourceGeneration\Parser.JsonPolymorphic.cs" Link="SourceGeneration\%(Filename)%(Extension)" />
+        <Compile Include="..\Funcky.DiscriminatedUnion.SourceGeneration\SourceCodeSnippets.Attribute.cs" Link="SourceGeneration\%(Filename)%(Extension)" />
+    </ItemGroup>
+    <ItemGroup>
+        <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
+        <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
+    </ItemGroup>
+</Project>

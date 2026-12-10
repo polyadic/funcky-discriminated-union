@@ -19,6 +19,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Build Config", "Build Confi
 		Directory.Build.props = Directory.Build.props
 	EndProjectSection
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Funcky.DiscriminatedUnion.Migration", "Funcky.DiscriminatedUnion.Migration\Funcky.DiscriminatedUnion.Migration.csproj", "{BF0EB775-AE4D-4FAB-9F56-F1BDE9C8D6D3}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Funcky.DiscriminatedUnion.Migration.Test", "Funcky.DiscriminatedUnion.Migration.Test\Funcky.DiscriminatedUnion.Migration.Test.csproj", "{F59FE86C-9736-4C88-AD0D-31BAFD0BD963}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -33,6 +37,14 @@ Global
 		{B4C3E53F-75BB-4FD4-AF8B-9F715C423766}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B4C3E53F-75BB-4FD4-AF8B-9F715C423766}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B4C3E53F-75BB-4FD4-AF8B-9F715C423766}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BF0EB775-AE4D-4FAB-9F56-F1BDE9C8D6D3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BF0EB775-AE4D-4FAB-9F56-F1BDE9C8D6D3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BF0EB775-AE4D-4FAB-9F56-F1BDE9C8D6D3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BF0EB775-AE4D-4FAB-9F56-F1BDE9C8D6D3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F59FE86C-9736-4C88-AD0D-31BAFD0BD963}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F59FE86C-9736-4C88-AD0D-31BAFD0BD963}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F59FE86C-9736-4C88-AD0D-31BAFD0BD963}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F59FE86C-9736-4C88-AD0D-31BAFD0BD963}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

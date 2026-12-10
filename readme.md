@@ -12,6 +12,54 @@ A source generator that generates `Match` methods for all your discriminated uni
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green)](https://raw.githubusercontent.com/polyadic/funcky-discriminated-union/main/license-mit.txt)
 [![Licence: Apache](https://img.shields.io/badge/licence-Apache-green)](https://raw.githubusercontent.com/polyadic/funcky-discriminated-union/main/license-apache.txt)
 
+## Migrating to closed hierarchies
+Version 1.3.0 ships a migration analyzer next to the generator. With the .NET 11 SDK (11.0.100 or later, or a Visual
+Studio with the same compiler) and C# 15, every `[DiscriminatedUnion]` gets the suggestion **FDU0001**. Its code fix:
+
+* removes `[DiscriminatedUnion]` and declares the type `closed` instead of `abstract`
+  (with `Flatten`, abstract types between the union and its variants become `closed` too, so a `switch` stays exhaustive),
+* writes `Match` and `Switch` into the type as `switch` over the closed hierarchy, with the same signatures,
+  visibility (`NonExhaustive`) and type parameter name (`MatchResultTypeName`) as before,
+* writes the `Partition` extension if you used `GeneratePartitionExtension`,
+* writes the `[JsonDerivedType]` attributes the generator added for you. Without them, serializing the missing cases
+  would compile but fail at runtime.
+
+Callers keep compiling and the behaviour does not change. Apply it with the lightbulb (Fix all in solution works too),
+or from the command line:
+
+```sh
+dotnet format analyzers --diagnostics FDU0001 --severity info
+```
+
+Once the migrated `Match` and `Switch` are no longer used, delete them and remove the package reference.
+
+### Older target frameworks
+`closed` needs the attribute `System.Runtime.CompilerServices.IsClosedTypeAttribute`, which .NET 11 provides. When you
+target an older framework with `LangVersion` 15, FDU0001 is still reported but the fix is only offered once the
+compiler finds the attribute. Add this polyfill to your project:
+
+```cs
+namespace System.Runtime.CompilerServices
+{
+#if !NET11_0_OR_GREATER
+    [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+    internal sealed class IsClosedTypeAttribute : Attribute { }
+#endif
+
+#if !NET7_0_OR_GREATER
+    [AttributeUsage(AttributeTargets.All, AllowMultiple = true, Inherited = false)]
+    internal sealed class CompilerFeatureRequiredAttribute(string featureName) : Attribute
+    {
+        public string FeatureName { get; } = featureName;
+
+        public bool IsOptional { get; set; }
+    }
+#endif
+}
+```
+
+Consumers of a library with closed types still compile with older compilers; they just don't get exhaustiveness checks.
+
 ## Installation
 Add `<PackageReference Include="Funcky.DiscriminatedUnion" Version="..." PrivateAssets="all" />` to your project file.
 

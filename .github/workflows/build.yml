@@ -16,7 +16,11 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-dotnet@v4
-      name: Install Current .NET SDK
+      name: Install .NET SDK
+      with:
+        global-json-file: global.json
+        # The generator tests run on .NET 9, the migration tests on .NET 11.
+        dotnet-version: 9.0.x
     - name: Restore dependencies
       run: dotnet restore
     - name: Build
@@ -29,7 +33,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-dotnet@v4
-      name: Install Current .NET SDK
+      name: Install .NET SDK
+      with:
+        global-json-file: global.json
     - name: Generate NuGet Packages
       run: dotnet pack --configuration Release --output nupkg
     - uses: actions/upload-artifact@v4
